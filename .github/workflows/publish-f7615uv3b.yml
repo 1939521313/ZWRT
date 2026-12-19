@@ -1,0 +1,62 @@
+name: publish-f7615uv3b
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "来源构建运行 ID"
+        required: true
+        default: "49292529745"
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: 检出源码（取改包脚本）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: 拉取已构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: ZWRT-zte_f7615uv3b-1
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: art
+      - name: 查看产物
+        run: |
+          ls -l art
+          df -h /
+      - name: 改成 BootWeb 分区布局
+        run: |
+          mkdir -p out
+          cd art
+          for f in *squashfs-sysupgrade.bin; do
+            python3 "$GITHUB_WORKSPACE/bootweb-relocate.py" "$f" "../out/${f%.bin}-bootweb.bin"
+          done
+          cd ..
+          ls -l out
+      - name: 生成校验值
+        run: |
+          cd art
+          sha256sum *f7615uv3b* > ../SHA256SUMS-artifact.txt || true
+          cd ..
+          cd out
+          sha256sum *.bin > ../SHA256SUMS-bootweb.txt || true
+          cd ..
+          cat SHA256SUMS-bootweb.txt
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="F7615UV3b-bootweb-${{ github.run_number }}"
+          gh release create "$TAG" \
+            --title "F7615UV3b 固件（ZWRT 云编译 + BootWeb 布局）" \
+            --notes "ZTE ZXHN F7615UV3b (ZX279133, vid=63, 256MiB SPI-NAND) 固件。由 ZWRT master 源码在 GitHub Actions 云编译，源构建 run: ${{ inputs.run_id }}。bootweb.bin 已把 UBI 分区改到 0x04700000 / 185MiB 并写入 BootWeb bootargs（ubi.mtd=7 ubi.block=0,1），在 BootWeb 恢复台「刷入 OpenWrt」直接上传即可；initramfs.itb 供 TTL/内存引导救砖使用。" \
+            out/*bootweb*.bin \
+            art/*initramfs*.itb \
+            art/*squashfs-sysupgrade.bin \
+            SHA256SUMS-bootweb.txt \
+            SHA256SUMS-artifact.txt
